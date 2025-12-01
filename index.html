@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Neon Beats v2</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #111;
+            color: white;
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 400px;
+            height: 600px;
+            background: linear-gradient(to bottom, #000, #222);
+            border: 2px solid #555;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.2);
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #health-bar-container {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            width: 380px;
+            height: 10px;
+            background: #333;
+            border: 1px solid #555;
+            z-index: 5;
+        }
+
+        #health-fill {
+            width: 100%;
+            height: 100%;
+            background: #0f0;
+            transition: width 0.2s, background 0.2s;
+        }
+
+        #score-board {
+            padding: 30px 10px 10px 10px;
+            /* Top padding for health bar */
+            font-size: 20px;
+            text-shadow: 0 0 5px #fff;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        #center-display {
+            position: absolute;
+            top: 40%;
+            width: 100%;
+            text-align: center;
+        }
+
+        #combo {
+            font-size: 40px;
+            font-weight: bold;
+            color: #0ff;
+            opacity: 0;
+            transition: transform 0.1s;
+            text-shadow: 0 0 10px #0ff;
+        }
+
+        #judgment {
+            font-size: 30px;
+            font-weight: bold;
+            margin-top: 10px;
+            height: 40px;
+        }
+
+        .judge-perfect {
+            color: #ff0;
+            text-shadow: 0 0 10px #ff0;
+        }
+
+        .judge-good {
+            color: #0f0;
+            text-shadow: 0 0 10px #0f0;
+        }
+
+        .judge-miss {
+            color: #f00;
+            text-shadow: 0 0 10px #f00;
+        }
+
+        /* Controls & Lane hints */
+        #lanes-ui {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 60px;
+            display: flex;
+        }
+
+        .key-indicator {
+            flex: 1;
+            border-top: 4px solid #f00;
+            background: rgba(255, 255, 255, 0.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: bold;
+            color: #888;
+            transition: background 0.1s;
+        }
+
+        .key-active {
+            background: linear-gradient(to top, rgba(0, 255, 255, 0.5), transparent);
+            color: #fff;
+        }
+
+        /* Start Screen */
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+            pointer-events: auto;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 24px;
+            background: #0ff;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 0 15px #0ff;
+            transition: transform 0.1s;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+
+        <div id="ui-layer">
+            <div id="health-bar-container">
+                <div id="health-fill"></div>
+            </div>
+            <div id="score-board">
+                <div>SCORE: <span id="score-val">0</span></div>
+            </div>
+            <div id="center-display">
+                <div id="combo">0 COMBO</div>
+                <div id="judgment"></div>
+            </div>
+            <div id="lanes-ui">
+                <div class="key-indicator" id="key-0">D</div>
+                <div class="key-indicator" id="key-1">F</div>
+                <div class="key-indicator" id="key-2">J</div>
+                <div class="key-indicator" id="key-3">K</div>
+            </div>
+        </div>
+
+        <div id="start-screen">
+            <h1 style="color:#0ff; text-shadow:0 0 10px #0ff;">NEON BEATS</h1>
+            <p>Keys: D / F / J / K</p>
+            <button id="start-btn">START GAME</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * GAME CONFIGURATION
+         */
+        const CONFIG = {
+            laneCount: 4,
+            speed: 500, // Pixels per second
+            judgementLineY: 540, // Y position of the red line
+            keys: ['d', 'f', 'j', 'k'],
+            colors: ['#fff', '#0af', '#0af', '#fff'], // White, Blue, Blue, White
+            hitWindow: {
+                perfect: 0.050, // +/- 50ms
+                good: 0.120,    // +/- 120ms
+                miss: 0.200     // Window to count as a miss instead of ignore
+            }
+        };
+
+        /**
+         * AUDIO SYSTEM (Web Audio API)
+         */
+        const AudioSys = (() => {
+            let ctx = null;
+            let isPlaying = false;
+            let nextNoteTime = 0.0;
+            let beatCount = 0;
+            let timerID = null;
+
+            function init() {
+                if (!ctx) {
+                    ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (ctx.state === 'suspended') {
+                    ctx.resume();
+                }
+            }
+
+            function playTone(freq, type = 'sine', length = 0.1, detune = 0) {
+                if (!ctx) return;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, ctx.currentTime);
+                if (detune !== 0) osc.detune.setValueAtTime(detune, ctx.currentTime);
+
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + length);
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                osc.start();
+                osc.stop(ctx.currentTime + length);
+            }
+
+            // Drum Sounds
+            function playKick(time) {
+                if (!ctx) return;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.frequency.setValueAtTime(150, time);
+                osc.frequency.exponentialRampToValueAtTime(0.01, time + 0.5);
+                gain.gain.setValueAtTime(0.5, time);
+                gain.gain.exponentialRampToValueAtTime(0.001, time + 0.5);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(time);
+                osc.stop(time + 0.5);
+            }
+
+            function playSnare(time) {
+                if (!ctx) return;
+                const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.2, ctx.sampleRate);
+                const output = noiseBuffer.getChannelData(0);
+                for (let i = 0; i < noiseBuffer.length; i++) {
+                    output[i] = Math.random() * 2 - 1;
+                }
+                const noise = ctx.createBufferSource();
+                noise.buffer = noiseBuffer;
+                const noiseFilter = ctx.createBiquadFilter();
+                noiseFilter.type = 'highpass';
+                noiseFilter.frequency.value = 1000;
+                const noiseGain = ctx.createGain();
+                noiseGain.gain.setValueAtTime(0.2, time);
+                noiseGain.gain.exponentialRampToValueAtTime(0.001, time + 0.2);
+                noise.connect(noiseFilter);
+                noiseFilter.connect(noiseGain);
+                noiseGain.connect(ctx.destination);
+                noise.start(time);
+            }
+
+            // Scheduler for background beat
+            function scheduleNote(beatNumber, time) {
+                // Simple 4/4 beat: Kick on 0, 2; Snare on 1, 3
+                if (beatNumber % 4 === 0) {
+                    playKick(time);
+                } else if (beatNumber % 4 === 2) {
+                    playKick(time);
+                } else {
+                    playSnare(time);
+                }
+            }
+
+            function scheduler() {
+                while (nextNoteTime < ctx.currentTime + 0.1) {
+                    scheduleNote(beatCount, nextNoteTime);
+                    nextNoteTime += 0.5; // 120 BPM (0.5s per beat)
+                    beatCount++;
+                }
+                if (isPlaying) {
+                    timerID = requestAnimationFrame(scheduler);
+                }
+            }
+
+            function startMusic() {
+                if (!ctx) init();
+                isPlaying = true;
+                beatCount = 0;
+                nextNoteTime = ctx.currentTime + 0.1;
+                scheduler();
+            }
+
+            function stopMusic() {
+                isPlaying = false;
+                if (timerID) cancelAnimationFrame(timerID);
+            }
+
+            // Lane specific sounds
+            const laneFreqs = [261.63, 329.63, 392.00, 523.25]; // C4, E4, G4, C5
+
+            function playHitSound(laneIndex) {
+                // Dual oscillator for fatter sound
+                playTone(laneFreqs[laneIndex], 'sawtooth', 0.2, -5);
+                playTone(laneFreqs[laneIndex], 'square', 0.2, 5);
+            }
+
+            function playMissSound() {
+                playTone(100, 'sawtooth', 0.2);
+            }
+
+            function getCurrentTime() {
+                return ctx ? ctx.currentTime : 0;
+            }
+
+            return { init, startMusic, stopMusic, playHitSound, playMissSound, getCurrentTime };
+        })();
+
+        /**
+         * VISUAL EFFECTS
+         */
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1.0;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.05;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        let particles = [];
+        let bgPulse = 0;
+
+        function spawnParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        /**
+         * GAME LOGIC
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const uiScore = document.getElementById('score-val');
+        const uiCombo = document.getElementById('combo');
+        const uiJudge = document.getElementById('judgment');
+        const startScreen = document.getElementById('start-screen');
+        const healthFill = document.getElementById('health-fill');
+
+        // Game State
+        let gameState = {
+            isPlaying: false,
+            startTime: 0,
+            score: 0,
+            combo: 0,
+            health: 100,
+            maxHealth: 100,
+            notes: [], // The active notes
+            laneEffect: [0, 0, 0, 0] // For visual flash
+        };
+
+        // Generate a simple song map (Time in seconds, Lane index)
+        function generateSong() {
+            const song = [];
+            let time = 2.0; // Start after 2 seconds
+
+            // Create 100 notes pattern
+            for (let i = 0; i < 100; i++) {
+                // Random rhythm pattern
+                const lane = Math.floor(Math.random() * 4);
+                song.push({ time: time, lane: lane, hit: false });
+
+                // Add rhythm variation
+                const step = Math.random() > 0.7 ? 0.25 : 0.5;
+                time += step;
+            }
+            return song;
+        }
+
+        function startGame() {
+            AudioSys.init();
+            AudioSys.startMusic();
+            gameState.score = 0;
+            gameState.combo = 0;
+            gameState.health = 100;
+            gameState.isPlaying = true;
+            gameState.notes = generateSong();
+            gameState.startTime = AudioSys.getCurrentTime();
+
+            particles = [];
+            bgPulse = 0;
+
+            updateUI();
+            startScreen.style.display = 'none';
+            requestAnimationFrame(gameLoop);
+        }
+
+        function updateUI() {
+            uiScore.innerText = gameState.score;
+
+            if (gameState.combo > 0) {
+                uiCombo.innerText = gameState.combo + " COMBO";
+                uiCombo.style.opacity = 1;
+                uiCombo.style.transform = "scale(1.2)";
+                setTimeout(() => uiCombo.style.transform = "scale(1.0)", 50);
+            } else {
+                uiCombo.style.opacity = 0;
+            }
+
+            // Update Health Bar
+            const hpPercent = (gameState.health / gameState.maxHealth) * 100;
+            healthFill.style.width = hpPercent + '%';
+            if (gameState.health > 50) healthFill.style.background = '#0f0';
+            else if (gameState.health > 20) healthFill.style.background = '#ff0';
+            else healthFill.style.background = '#f00';
+        }
+
+        function showJudgment(text, type) {
+            uiJudge.innerText = text;
+            uiJudge.className = '';
+            void uiJudge.offsetWidth; // Trigger reflow
+            uiJudge.classList.add(type);
+
+            // Reset text after animation
+            setTimeout(() => {
+                if (uiJudge.innerText === text) uiJudge.innerText = "";
+            }, 500);
+        }
+
+        function gameLoop() {
+            if (!gameState.isPlaying) return;
+
+            const currentTime = AudioSys.getCurrentTime();
+            const trackTime = currentTime - gameState.startTime;
+
+            // Clear Canvas
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Background Pulse
+            if (bgPulse > 0) {
+                ctx.fillStyle = `rgba(20, 20, 50, ${bgPulse * 0.5})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                bgPulse *= 0.9;
+            }
+
+            // Draw Lanes
+            const laneWidth = canvas.width / CONFIG.laneCount;
+            for (let i = 0; i < CONFIG.laneCount; i++) {
+                const x = i * laneWidth;
+
+                // Lane Divider
+                ctx.strokeStyle = '#333';
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+
+                // Lane Flash Effect
+                if (gameState.laneEffect[i] > 0.01) {
+                    ctx.fillStyle = `rgba(0, 255, 255, ${gameState.laneEffect[i]})`;
+                    ctx.fillRect(x, 0, laneWidth, canvas.height);
+                    gameState.laneEffect[i] *= 0.8;
+                }
+            }
+
+            // Draw Judgement Line
+            ctx.strokeStyle = '#f00';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(0, CONFIG.judgementLineY);
+            ctx.lineTo(canvas.width, CONFIG.judgementLineY);
+            ctx.stroke();
+
+            // Draw Notes
+            gameState.notes.forEach(note => {
+                if (note.hit) return;
+
+                // Calculate Y position based on time difference
+                // time = distance / speed  => distance = time * speed
+                // We want the note to be at judgementLineY when note.time == trackTime
+                const timeDiff = note.time - trackTime;
+                const y = CONFIG.judgementLineY - (timeDiff * CONFIG.speed);
+
+                // Only draw if on screen
+                if (y > -50 && y < canvas.height + 50) {
+                    const x = note.lane * laneWidth;
+
+                    // Note Body
+                    ctx.fillStyle = CONFIG.colors[note.lane];
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = CONFIG.colors[note.lane];
+                    ctx.fillRect(x + 10, y - 10, laneWidth - 20, 20);
+
+                    // Note Core (White center for "Neon" look)
+                    ctx.fillStyle = '#fff';
+                    ctx.shadowBlur = 0;
+                    ctx.fillRect(x + 20, y - 5, laneWidth - 40, 10);
+                }
+            });
+
+            // Update and Draw Particles
+            particles.forEach((p, index) => {
+                p.update();
+                p.draw(ctx);
+                if (p.life <= 0) particles.splice(index, 1);
+            });
+
+            // Check for Misses (notes passed the line)
+            gameState.notes.forEach(note => {
+                if (!note.hit && note.time < trackTime - CONFIG.hitWindow.miss) {
+                    note.hit = true; // Mark as processed
+                    gameState.combo = 0;
+                    gameState.health -= 10; // Damage
+                    showJudgment("MISS", "judge-miss");
+                    updateUI();
+                }
+            });
+
+            // Game Over Check
+            if (gameState.health <= 0) {
+                gameState.isPlaying = false;
+                AudioSys.stopMusic();
+                startScreen.style.display = 'flex';
+                document.querySelector('#start-screen h1').innerText = "GAME OVER";
+                document.querySelector('#start-btn').innerText = "RETRY";
+                return;
+            }
+
+            // End game check
+            const unhitNotes = gameState.notes.filter(n => !n.hit);
+            if (unhitNotes.length === 0) {
+                setTimeout(() => {
+                    gameState.isPlaying = false;
+                    AudioSys.stopMusic();
+                    startScreen.style.display = 'flex';
+                    document.querySelector('#start-screen h1').innerText = "CLEAR!";
+                    document.querySelector('#start-btn').innerText = "REPLAY";
+                }, 1000);
+            } else {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        /**
+         * INPUT HANDLING
+         */
+        window.addEventListener('keydown', e => {
+            if (!gameState.isPlaying) return;
+
+            const keyIndex = CONFIG.keys.indexOf(e.key.toLowerCase());
+            if (keyIndex === -1) return;
+
+            // Visual feedback for key press
+            gameState.laneEffect[keyIndex] = 0.5;
+            const indicator = document.getElementById('key-' + keyIndex);
+            indicator.classList.add('key-active');
+
+            // Play sound immediately (Key Sounding)
+            AudioSys.playHitSound(keyIndex);
+
+            // Judgment Logic
+            const currentTime = AudioSys.getCurrentTime();
+            const trackTime = currentTime - gameState.startTime;
+
+            // Find the closest note in this lane that hasn't been hit yet
+            // Sort by time to get the earliest one
+            const laneNotes = gameState.notes
+                .filter(n => n.lane === keyIndex && !n.hit)
+                .sort((a, b) => a.time - b.time);
+
+            if (laneNotes.length > 0) {
+                const targetNote = laneNotes[0];
+                const diff = Math.abs(targetNote.time - trackTime);
+
+                if (diff <= CONFIG.hitWindow.miss) {
+                    targetNote.hit = true; // Mark hit
+
+                    if (diff <= CONFIG.hitWindow.perfect) {
+                        gameState.score += 500 * (1 + Math.floor(gameState.combo / 10)); // Multiplier
+                        gameState.combo++;
+                        gameState.health = Math.min(gameState.health + 5, gameState.maxHealth); // Heal
+                        showJudgment("PERFECT", "judge-perfect");
+                        spawnParticles(targetNote.lane * (canvas.width / CONFIG.laneCount) + (canvas.width / CONFIG.laneCount) / 2, CONFIG.judgementLineY, CONFIG.colors[targetNote.lane], 20);
+                        bgPulse = 1.0;
+                    } else if (diff <= CONFIG.hitWindow.good) {
+                        gameState.score += 200 * (1 + Math.floor(gameState.combo / 10)); // Multiplier
+                        gameState.combo++;
+                        gameState.health = Math.min(gameState.health + 2, gameState.maxHealth); // Heal
+                        showJudgment("GOOD", "judge-good");
+                        spawnParticles(targetNote.lane * (canvas.width / CONFIG.laneCount) + (canvas.width / CONFIG.laneCount) / 2, CONFIG.judgementLineY, CONFIG.colors[targetNote.lane], 10);
+                        bgPulse = 0.5;
+                    } else {
+                        gameState.combo = 0;
+                        gameState.health -= 5; // Bad hit damage
+                        showJudgment("BAD", "judge-miss");
+                    }
+                    updateUI();
+                }
+            }
+        });
+
+        window.addEventListener('keyup', e => {
+            const keyIndex = CONFIG.keys.indexOf(e.key.toLowerCase());
+            if (keyIndex !== -1) {
+                document.getElementById('key-' + keyIndex).classList.remove('key-active');
+            }
+        });
+
+        document.getElementById('start-btn').addEventListener('click', startGame);
+
+    </script>
+</body>
+
+</html>
